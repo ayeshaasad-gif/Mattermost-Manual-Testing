@@ -1,157 +1,204 @@
-# Mattermost-Manual-Testing
-Manual Software Testing of Mattermost Collaboration Platform
-# Mattermost – Manual Software Testing Project
+# Translations
 
-## Project Overview
+Mattermost's webapp and server ship in every language with a catalog in
+[`webapp/channels/src/i18n/`](../webapp/channels/src/i18n/) and
+[`server/i18n/`](../server/i18n/). English is the source, in each directory's
+`en.json`. The other catalogs are translated by AI agents, not by hand: once a
+month, a translation run brings every catalog up to date with the English and
+opens one pull request for a person to review.
 
-This project focuses on manual software testing of Mattermost, an open-source team collaboration and messaging platform.
+This page explains how that works. [`AGENTS.md`](./AGENTS.md) is the brief for
+the agents that do the translating, and the
+[`translate-i18n` skill](../.claude/skills/translate-i18n/SKILL.md) is the
+recipe they follow for a run.
 
-The purpose of this project is to evaluate the functionality, usability, and reliability of the application by performing different manual testing activities.
+## What a contributor does
 
-The project covers functional testing, positive testing, negative testing, UI testing, and regression testing.
+- **Change only `en.json`.** A feature or bug fix adds and rewords English
+  strings and leaves every other catalog alone, with no exceptions: not to
+  remove keys `en.json` dropped, not to fix a translation the English change
+  broke. The next automated run prunes, translates and repairs them, and an
+  edit anywhere else conflicts with it, so CI fails any branch but a
+  `translations/*` one that changes a non-English catalog or `baseline.json`. On the webapp, `en.json` is generated: change the
+  `defaultMessage` in source and run `npm run i18n-extract` from
+  `webapp/channels`. On the server, use the id in code and run
+  `make i18n-extract` from `server`, which adds it to `en.json` with an empty
+  English translation and removes ids the code no longer uses; then write the
+  new entry's English and description in `en.json`.
+- **Describe every string you add.** Each `en.json` entry has a `description`:
+  where the string appears and what its variables refer to. Every translator,
+  in every language, reads it, and it is usually the difference between a
+  correct translation and a plausible one. CI fails a pull request that adds a
+  key without one. On the webapp it can go in the message descriptor in source,
+  which wins, or in `en.json`; on the server, in `en.json`.
+- **Remove a wrong translation rather than rewriting it.** Delete its key from
+  that locale's catalog, in a pull request of its own from a `translations/*`
+  branch of this repository, such as `translations/master/fix-ru-archive`. The product shows the
+  English until the next automated run translates the string again, with the
+  same context and checks as any other. Don't blank the value instead: an
+  empty translation fails CI. If the fault is a product term, add it to the
+  [glossary](./glossary/) so later runs use it too.
+- **Adding or removing a language** is a deliberate change across several
+  files: `TestSupportedLocalesAreInSync` fails if the catalogs, the Go
+  `supportedLocales` list and the webapp `languages` map disagree.
 
-## Project Details
+## Contributing translations
 
-- Project Name: Mattermost Manual Testing
-- Project Type: Software Quality Assurance (SQA)
-- Testing Approach: Manual Testing
-- Application: Mattermost
-- Testing Level: Functional and UI Testing
-- Project Status: In Progress
+If you speak one of these languages natively, we'd welcome your help, but
+generally not as edits to the catalogs: a pull request that rewrites existing
+translations will be closed.
 
-## Application Under Test
+- **Review your language's glossary.** `glossary/<locale>.json` gives each
+  product term in [`glossary/en.json`](./glossary/en.json) its translation in
+  that language, and every run uses it, so one wrong term shows up wherever
+  that term appears. A pull request that corrects a term is welcome when it
+  explains why, for each term it changes: which strings read wrongly with the
+  current term, or where it is inconsistent with what the catalog already
+  says. A change that replaces one correct word with another you prefer will
+  be closed, since later runs would use the new word while the catalog keeps
+  the old one.
+- **Report a wrong translation.** Open an issue naming the language, where the
+  string appears in the product, and what is wrong with it. A maintainer
+  removes the translation, as described above, so the next run translates it
+  again. If the fault is a glossary term, say so: a run translates only
+  strings that are new or changed, so a term fixed in the glossary also needs
+  the translations that use it removed.
 
-Mattermost is a team collaboration platform that allows users to communicate through channels, direct messages, group conversations, and file sharing.
+## How a run works
 
-## Testing Objectives
+A run brings one branch's catalogs, `master`'s or a release branch's, up to
+date with that branch's English, and produces one pull request. Every run
+takes the same steps in the same order, and a step with nothing to do does
+nothing. Scripts do everything that can be decided mechanically and checked;
+agents do the writing, and the two hand files to each other:
 
-- Verify user registration and login functionality.
-- Test user authentication and logout.
-- Verify team and channel creation.
-- Test direct messaging functionality.
-- Verify group messaging.
-- Test file uploading and sharing.
-- Validate search functionality.
-- Identify and document application bugs.
-- Evaluate application usability.
+| Step | Script | Writes | Then an agent |
+|---|---|---|---|
+| 1 | `find_empty_descriptions.mjs` | the keys with no description | writes one for each |
+| 2 | `fill_empty_descriptions.mjs` | those descriptions into `en.json`, and nothing else | |
+| 3 | `find_new_strings.mjs` | every English string the run will translate | adds new product terms to the glossary, with a target per language |
+| 4 | `plan_translations.mjs` | each language's work, cut into slices | one translator per slice writes its answers |
+| 5 | `validate_locale.mjs` | whatever no answer covers yet, as new slices | more translators take what remains, until nothing does |
+| 6 | `finalize.mjs` | the catalogs and the baseline, all or nothing, a report and the translators' notes | opens the pull request |
 
-## Scope of Testing
+The scripts are in [`scripts/`](./scripts/), and each one's header states what
+it does. They keep their working files in a directory outside the repository,
+so nothing but the result is committed. They check messages with the
+webapp's ICU rules, and finalizing also runs the Go checker, so a run needs Go
+and `webapp/node_modules` (`npm ci` in `webapp/`). The agents that write
+descriptions, glossary terms and translations are defined in
+[`.claude/agents/`](../.claude/agents/), which runs them on the most capable
+model available, whatever model runs the orchestration.
 
-### 1. Authentication Testing
-- Login with valid credentials.
-- Login with invalid credentials.
-- Login with empty fields.
-- Logout functionality.
-- Session management.
+**Only what changed is translated.** [`baseline.json`](./baseline.json) records,
+for each surface and language, the commit whose English that catalog was last
+brought fully up to date with. A run compares the English now with the English
+then, and the plan lists only what is new or reworded since, plus keys to
+remove. A language a run could not finish keeps its baseline, so the next run
+finds the same work again.
 
-### 2. Team Management Testing
-- Create a new team.
-- Verify team details.
-- Test team navigation.
-- Verify user access.
+**Existing translations are reused wherever they still fit.** A reworded
+string goes to the translator with its old translation, which it may keep. A
+renamed key keeps its translation, untouched if its English and description
+are unchanged. A new key whose English another key already translates starts
+from that translation. The translator sees each one's context, and decides.
 
-### 3. Channel Testing
-- Create a public channel.
-- Create a private channel.
-- Rename a channel.
-- Join and leave channels.
-- Verify channel visibility.
+**Old defects are offered for repair.** Some existing translations break a
+rule new work is held to: a plural missing a form the language uses, or the
+wrong form of address. Every run lists them, and the translator fixes them, or
+leaves one as it is when it is right in context. The report counts those left
+as no action taken.
 
-### 4. Messaging Testing
-- Send text messages.
-- Send messages with special characters.
-- Send long messages.
-- Edit messages.
-- Delete messages.
-- Test direct messaging.
+**Terms stay consistent.** The [glossary](./glossary/) holds the product's
+vocabulary, its translation in each language, and the names that stay in
+English. Before anything is translated, a run adds the new terms its strings
+introduce, so every language and every translator uses one agreed word.
+[`style.json`](./style.json) records how each language addresses the user,
+formally or informally.
 
-### 5. File Sharing Testing
-- Upload supported files.
-- Upload large files.
-- Download shared files.
-- Verify file previews.
+**The work is split so one translator holds a whole feature.** Each slice is
+about 100 strings and never splits a feature's strings, the keys that share
+the first two parts of their name, unless the feature alone is too big. A
+normal month is one slice per language; a large backlog is a dozen or so.
 
-### 6. Search Testing
-- Search for existing messages.
-- Search for non-existing messages.
-- Search using keywords.
-- Verify search results.
+## How it is kept safe
 
-### 7. UI Testing
-- Verify buttons and navigation.
-- Check text alignment.
-- Verify responsive layout.
-- Check error messages.
-- Test interface consistency.
+- **Every translation is checked before it lands.** Errors, such as a broken
+  or missing variable, a plural missing a form, an empty value, damaged
+  characters, or a sentence left in English, never land. Softer findings that
+  are usually mistakes but sometimes right, such as a product name left out,
+  the wrong form of address, or a path like "Settings > Display" that names a
+  step differently from the label the product shows, land only with a written
+  reason, which goes in the pull request. [`AGENTS.md`](./AGENTS.md#the-rules) lists them all.
+- **Only a `translations/*` branch changes a non-English catalog.** CI tells
+  `scripts/check_changes.mjs` and `make i18n-verify-all` which kind of pull
+  request it is, in `I18N_TRANSLATION_RUN`: `true` for a `translations/*`
+  branch of this repository, `false` for anything else, a fork's included.
+  Run locally, unset, they go by the current branch's name. Anywhere else, a
+  change to a non-English catalog or `baseline.json` fails, and only `en.json`
+  is checked, since a change to the English may leave the translations behind
+  until the next run.
+- **CI checks every pull request** that touches the catalogs with
+  `scripts/check_changes.mjs`: each `en.json` key it adds has a description,
+  and on a `translations/*` branch, each translation it adds or changes passes
+  the same rules. A `translations/*` pull request that moves `baseline.json`
+  is a translation run, and CI works out the plan
+  again from where it branched and fails it if it does anything else: changes
+  the English, touches a key outside its plan, edits an existing glossary term,
+  or changes any file but the catalogs, the empty descriptions, new glossary
+  terms and the baseline. A new term's translation must follow how the
+  catalogs already render it, or its note must name the strings it departs
+  from and say why: an error in a translation run, a warning anywhere else.
+- **Finalizing is all or nothing.** It refuses a plan the repository has moved
+  away from, applies nothing if any answer has an error, runs both catalog
+  checkers on the result, and restores every file if either fails.
 
-## Testing Types
+## Reviewing a translation pull request
 
-- Functional Testing
-- Positive Testing
-- Negative Testing
-- UI Testing
-- Regression Testing
-- Smoke Testing
-- Usability Testing
+The reviewer reads few of these languages, so the pull request is built to be
+judged without reading every translation. Its description is the run's report:
 
-## Tools Used
+- per language, how many strings were translated, reworded but kept,
+  repaired, left as they were, acknowledged as a soft finding that is right,
+  carried over from renamed keys, and removed
+- the new glossary terms, for someone to agree, since they bind every later
+  run
+- any language left for the next run
 
-- Mattermost
-- Google Chrome
-- Microsoft Excel
-- GitHub
-- Jira (for bug tracking, if used)
+The follow-ups follow in comments, grouped by kind, once per string with the
+languages that raised them: defects in the English, in the descriptions and in
+the glossary, and wrong translations found elsewhere in the catalogs. Each is
+for a pull request of its own, for the reviewer to file; a run fixes none of
+them. The translators' accounts of their own choices stay in the run's work
+directory. The run reads them for what several languages noticed, such as a
+product name with no glossary term, and raises that as a follow-up instead.
 
-## Test Documentation
+The changes to `en.json` in a run are only descriptions that were empty. A
+translation run never changes the English; a defect it finds is reported, for
+a pull request of its own.
 
-The repository includes:
+When a run's pull request needs its target branch's changes, the target is
+merged into it, and a second run on the merged branch translates only what the
+target added since. A merge alone fails CI, since every baseline the run moved
+names the commit it planned against. The skill's "Refreshing a run" says how.
 
-- Test Scenarios
-- Test Cases
-- Test Execution Reports
-- Bug Reports
-- Screenshots and Testing Evidence
+## Where things live
 
-## Project Structure
+| | Webapp | Server |
+|---|---|---|
+| Catalogs | `webapp/channels/src/i18n/<locale>.json` | `server/i18n/<locale>.json` |
+| Message syntax | ICU MessageFormat (react-intl) | Go `text/template` and plural maps |
+| Checker | `npm run i18n-verify-translations -- --warn-missing-keys` | `make i18n-verify` |
 
-```text
-Mattermost-Manual-Testing/
-│
-├── README.md
-│
-├── Test-Scenarios/
-│   └── Test-Scenarios.xlsx
-│
-├── Test-Cases/
-│   └── Test-Cases.xlsx
-│
-├── Bug-Reports/
-│   └── Bug-Reports.xlsx
-│
-├── Test-Execution-Reports/
-│   └── Test-Execution-Report.xlsx
-│
-└── Screenshots/
-    ├── Login/
-    ├── Channels/
-    ├── Messaging/
-    └── File-Sharing/
-```
+| | |
+|---|---|
+| [`glossary/`](./glossary/) | Product terms, their target in each language, and the names that stay in English |
+| [`style.json`](./style.json) | How each language addresses the user, and the pronouns that would mean the other form |
+| [`baseline.json`](./baseline.json) | For each surface and language, the commit whose English its catalog was last brought up to date with |
+| [`scripts/`](./scripts/) | The translation pipeline, and the checks CI runs |
 
-## Expected Learning Outcomes
-
-- Understanding manual software testing.
-- Preparing test scenarios and test cases.
-- Performing positive and negative testing.
-- Identifying and reporting software defects.
-- Understanding the bug life cycle.
-- Preparing test execution reports.
-- Improving practical SQA skills.
-
-## Conclusion
-
-This project demonstrates practical learning in Software Quality Assurance through manual testing of a real-world collaboration platform.
-
-The testing activities aim to evaluate application functionality, identify potential defects, and improve software quality.
-
-**Created as part of my SQA learning and professional portfolio.**
+`make i18n-verify-all`, from `server`, runs every check CI runs on the
+catalogs, the glossary and the pipeline; outside a translation run, it checks
+only each `en.json` of the catalogs. `node i18n/scripts/check_changes.mjs`,
+from the repository root, shows what CI will say about a branch's
+translations.
